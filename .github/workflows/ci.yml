@@ -58,7 +58,7 @@ jobs:
       - name: Install duckdb on Ubuntu
         if: ${{ matrix.os == 'ubuntu-latest' }}
         run: |
-          wget https://github.com/duckdb/duckdb/releases/download/v2.0.0/duckdb-shared-libs-linux-amd64.tar.gz
+          wget https://github.com/duckdb/duckdb/releases/download/v2.0.1/duckdb-shared-libs-linux-amd64.tar.gz
           mkdir -p libduckdb
           tar -xzf duckdb-shared-libs-linux-amd64.tar.gz -C libduckdb
           echo "DUCKDB_LIB_DIR=$PWD/libduckdb" >> $GITHUB_ENV
@@ -68,7 +68,7 @@ jobs:
       - name: Install duckdb on macOS
         if: ${{ matrix.os == 'macos-latest' }}
         run: |
-          wget https://github.com/duckdb/duckdb/releases/download/v2.0.0/duckdb-shared-libs-osx-universal.tar.gz
+          wget https://github.com/duckdb/duckdb/releases/download/v2.0.1/duckdb-shared-libs-osx-universal.tar.gz
           mkdir -p libduckdb
           tar -xzf duckdb-shared-libs-osx-universal.tar.gz -C libduckdb
           echo "DUCKDB_LIB_DIR=$PWD/libduckdb" >> $GITHUB_ENV

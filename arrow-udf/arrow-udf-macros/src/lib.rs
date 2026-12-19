@@ -325,6 +325,8 @@ struct FunctionAttr {
     output: Option<String>,
     /// If specified, the macro will generate DuckDB struct with this name.
     duckdb: Option<String>,
+    /// Name of the generated DuckDB C API V2 registration function.
+    duckdb_v2: Option<String>,
     /// Customized function visibility.
     visibility: Option<String>,
 }

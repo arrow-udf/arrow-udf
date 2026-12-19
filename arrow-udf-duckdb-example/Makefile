@@ -2,10 +2,11 @@
 
 PROJ_DIR := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
 
-# TODO: these values are currently duplicated in lib.rs. There's a PR open in duckdb-rs that fixes this
+# Keep the unstable V2 ABI version in sync with src/lib.rs and duckdb-neo.
 EXTENSION_NAME=arrow_udf_duckdb_example
-TARGET_DUCKDB_VERSION=v1.5.6
-DUCKDB_TEST_VERSION=2.0.0
+DUCKDB_TEST_VERSION=2.0.1
+TARGET_DUCKDB_VERSION=v$(DUCKDB_TEST_VERSION)
+USE_UNSTABLE_C_API=1
 
 all: configure debug
 

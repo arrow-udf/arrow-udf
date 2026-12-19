@@ -60,6 +60,26 @@ impl FunctionAttr {
             true => quote! { table_wrapper },
             false => quote! { scalar_wrapper },
         };
+        let duckdb_v2_impl = self.duckdb_v2.as_ref().map(|name| {
+            let register = format_ident!("{}", name);
+            let args = self.args.iter().map(|ty| data_type(ty));
+            let ret = data_type(&self.ret);
+            let name = &self.name;
+            let volatile = self.volatile;
+            let adapter = if self.is_table_function {
+                quote! { register_table(extension, #name, &[#(#args),*], #ret, #eval_name) }
+            } else {
+                quote! { register_scalar(extension, #name, &[#(#args),*], #ret, #eval_name, #volatile) }
+            };
+            quote! {
+                pub fn #register(extension: &::duckdb_neo::extension::Extension) -> ::duckdb_neo::Result<()> {
+                    use ::arrow_udf::codegen::arrow_schema;
+                    use ::std::sync::Arc;
+                    ::arrow_udf::duckdb_v2::#adapter
+                }
+            }
+        });
+
         let duckdb_impl = self.duckdb.as_ref().map(|struct_name| {
             if self.is_table_function {
                 self.generate_duckdb_table_impl(struct_name, &eval_name)
@@ -116,6 +136,7 @@ impl FunctionAttr {
             #global_registry
 
             #duckdb_impl
+            #duckdb_v2_impl
         })
     }
 

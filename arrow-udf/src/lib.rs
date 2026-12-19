@@ -23,6 +23,8 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 #[cfg(feature = "duckdb")]
 pub mod duckdb;
+#[cfg(feature = "duckdb-v2")]
+pub mod duckdb_v2;
 pub mod ffi;
 #[cfg(feature = "global_registry")]
 pub mod sig;

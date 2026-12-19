@@ -16,12 +16,12 @@
 //! Convert arrow array from/to js objects.
 
 use anyhow::{Context, Result};
+use arrow_array::types::{Decimal128Type, Decimal256Type, DecimalType};
 use arrow_array::{array::*, builder::*};
-use arrow_buffer::{OffsetBuffer, i256};
+use arrow_buffer::OffsetBuffer;
 use arrow_schema::{DataType, Field, Fields};
 use rquickjs::{
-    Ctx, Error, FromJs, Function, IntoJs, Object, TypedArray, Value, function::Args,
-    function::Constructor,
+    Coerced, Ctx, Error, FromJs, Function, IntoJs, Object, TypedArray, Value, function::Constructor,
 };
 use std::{borrow::Cow, sync::Arc};
 
@@ -169,7 +169,6 @@ macro_rules! build_json_array {
 pub struct Converter {
     arrow_extension_key: Cow<'static, str>,
     json_extension_name: Cow<'static, str>,
-    decimal_extension_name: Cow<'static, str>,
 }
 
 impl Converter {
@@ -177,7 +176,6 @@ impl Converter {
         Self {
             arrow_extension_key: "ARROW:extension:name".into(),
             json_extension_name: "arrowudf.json".into(),
-            decimal_extension_name: "arrowudf.decimal".into(),
         }
     }
 
@@ -195,12 +193,9 @@ impl Converter {
         self.json_extension_name = name.to_string().into();
     }
 
-    /// Set the name for the decimal extension.
-    ///
-    /// The default value is `arrowudf.decimal`.
-    pub fn set_decimal_extension_name(&mut self, name: &str) {
-        self.decimal_extension_name = name.to_string().into();
-    }
+    /// Decimal extensions now use their underlying UTF-8 representation.
+    #[deprecated(note = "decimal extension values are always passed as strings")]
+    pub fn set_decimal_extension_name(&mut self, _name: &str) {}
 
     /// Get array element as a JS Value.
     pub(super) fn get_jsvalue<'a>(
@@ -232,11 +227,6 @@ impl Converter {
                     let array = array.as_any().downcast_ref::<StringArray>().unwrap();
                     ctx.json_parse(array.value(i))
                 }
-                Some(x) if x == self.decimal_extension_name.as_ref() => {
-                    let array = array.as_any().downcast_ref::<StringArray>().unwrap();
-
-                    self.call_bigdecimal(ctx, array.value(i))
-                }
                 _ => get_jsvalue!(StringArray, ctx, array, i),
             },
             DataType::Binary => match field.metadata().get(self.arrow_extension_key.as_ref()) {
@@ -266,15 +256,16 @@ impl Converter {
             },
             DataType::Decimal128(_, _) => {
                 let array = array.as_any().downcast_ref::<Decimal128Array>().unwrap();
-                let decimal_str = array.value_as_string(i);
-
-                self.call_bigdecimal(ctx, &decimal_str)
+                let value = array.value(i);
+                if let Ok(small) = i64::try_from(value) {
+                    Value::new_big_int(ctx.clone(), small)
+                } else {
+                    parse_bigint(ctx, value.to_string())
+                }
             }
             DataType::Decimal256(_, _) => {
                 let array = array.as_any().downcast_ref::<Decimal256Array>().unwrap();
-                let decimal_str = array.value_as_string(i);
-
-                self.call_bigdecimal(ctx, &decimal_str)
+                parse_bigint(ctx, array.value(i).to_string())
             }
             // TODO: handle tz correctly. requires probably converting tz str into a Chrono Tz
             DataType::Timestamp(unit, _tz) => {
@@ -403,19 +394,6 @@ impl Converter {
                 Some(x) if x == self.json_extension_name.as_ref() => {
                     build_json_array!(StringBuilder, ctx, values)
                 }
-                Some(x) if x == self.decimal_extension_name.as_ref() => {
-                    let mut builder = StringBuilder::with_capacity(values.len(), 1024);
-                    let to_fixed = self.get_bigdecimal_to_fixed_function(ctx)?;
-
-                    for val in values {
-                        if val.is_null() || val.is_undefined() {
-                            builder.append_null();
-                        } else {
-                            builder.append_value(bigdecimal_to_fixed(ctx, &to_fixed, val, None)?);
-                        }
-                    }
-                    Ok(Arc::new(builder.finish()))
-                }
                 _ => build_array!(StringBuilder, String, ctx, values),
             },
             DataType::LargeUtf8 => build_array!(LargeStringBuilder, String, ctx, values),
@@ -441,47 +419,10 @@ impl Converter {
                 _ => build_array!(BinaryViewBuilder, Vec::<u8>, ctx, values, 1),
             },
             DataType::Decimal128(precision, scale) => {
-                let mut builder = Decimal128Builder::with_capacity(values.len())
-                    .with_precision_and_scale(*precision, *scale)?;
-
-                let scale = check_scale(*scale)?;
-                let to_fixed = self.get_bigdecimal_to_fixed_function(ctx)?;
-
-                for val in values {
-                    if val.is_null() || val.is_undefined() {
-                        builder.append_null();
-                    } else {
-                        let string = bigdecimal_to_fixed(ctx, &to_fixed, val, Some(scale))?;
-                        let unscaled = unscaled_digits(&string)
-                            .parse()
-                            .with_context(|| format!("failed to parse decimal {string:?}"))?;
-                        builder.append_value(unscaled);
-                    }
-                }
-                let array = builder.finish();
-                array.validate_decimal_precision(*precision)?;
-                Ok(Arc::new(array))
+                build_decimal_array::<Decimal128Type>(ctx, values, *precision, *scale)
             }
             DataType::Decimal256(precision, scale) => {
-                let mut builder = Decimal256Builder::with_capacity(values.len())
-                    .with_precision_and_scale(*precision, *scale)?;
-
-                let scale = check_scale(*scale)?;
-                let to_fixed = self.get_bigdecimal_to_fixed_function(ctx)?;
-
-                for val in values {
-                    if val.is_null() || val.is_undefined() {
-                        builder.append_null();
-                    } else {
-                        let string = bigdecimal_to_fixed(ctx, &to_fixed, val, Some(scale))?;
-                        let unscaled = i256::from_string(&unscaled_digits(&string))
-                            .with_context(|| format!("failed to parse decimal {string:?}"))?;
-                        builder.append_value(unscaled);
-                    }
-                }
-                let array = builder.finish();
-                array.validate_decimal_precision(*precision)?;
-                Ok(Arc::new(array))
+                build_decimal_array::<Decimal256Type>(ctx, values, *precision, *scale)
             }
             DataType::Timestamp(unit, _tz) => {
                 match unit {
@@ -640,57 +581,40 @@ impl Converter {
             other => Err(anyhow::anyhow!("Unimplemented datatype {}", other)),
         }
     }
-
-    fn call_bigdecimal<'a>(
-        &self,
-        ctx: &Ctx<'a>,
-        value: &str,
-    ) -> rquickjs::Result<rquickjs::Value<'a>> {
-        let bigdecimal: Function = ctx.globals().get("BigDecimal")?;
-        bigdecimal.call((value,))
-    }
-
-    fn get_bigdecimal_to_fixed_function<'a>(&self, ctx: &Ctx<'a>) -> Result<Function<'a>> {
-        ctx.eval("BigDecimal.prototype.toFixed")
-            .context("failed to get BigDecimal.prototype.toFixed")
-    }
 }
 
-/// `toFixed` counts fraction digits, so it cannot express a negative scale.
-fn check_scale(scale: i8) -> Result<i8> {
-    if scale < 0 {
-        return Err(anyhow::anyhow!(
-            "currently only supports non-negative scale"
-        ));
-    }
-    Ok(scale)
+// Pass the unscaled coefficient through decimal text for values wider than
+// rquickjs's native BigInt constructors. Never round through a JS Number.
+fn parse_bigint<'js>(ctx: &Ctx<'js>, digits: String) -> rquickjs::Result<Value<'js>> {
+    let bigint: Function = ctx.globals().get("BigInt")?;
+    bigint.call((digits,))
 }
 
-/// Convert `value` to a decimal string in plain notation via `BigDecimal.prototype.toFixed`.
-///
-/// If `scale` is given, the value is rounded half-up to exactly that many fraction digits.
-/// Otherwise all fraction digits are kept.
-fn bigdecimal_to_fixed<'a>(
-    ctx: &Ctx<'a>,
-    to_fixed: &Function<'a>,
-    value: Value<'a>,
-    scale: Option<i8>,
-) -> Result<String> {
-    let mut args = Args::new(ctx.clone(), usize::from(scale.is_some()));
-    args.this(value)?;
-    if let Some(scale) = scale {
-        args.push_arg(scale)?;
+fn build_decimal_array<'js, T: DecimalType>(
+    ctx: &Ctx<'js>,
+    values: Vec<Value<'js>>,
+    precision: u8,
+    scale: i8,
+) -> Result<ArrayRef>
+where
+    T::Native: std::str::FromStr,
+{
+    let mut builder = PrimitiveBuilder::<T>::with_capacity(values.len())
+        .with_precision_and_scale(precision, scale)?;
+    for value in values {
+        if value.is_null() || value.is_undefined() {
+            builder.append_null();
+        } else {
+            anyhow::ensure!(value.is_big_int(), "expected a BigInt for {}", T::PREFIX);
+            let Coerced(digits) = Coerced::<String>::from_js(ctx, value)?;
+            let coefficient = digits
+                .parse()
+                .ok()
+                .with_context(|| format!("BigInt is out of range for {}", T::PREFIX))?;
+            builder.append_value(coefficient);
+        }
     }
-    to_fixed
-        .call_arg(args)
-        .context("failed to convert BigDecimal to string. make sure you return a BigDecimal value")
-}
-
-/// Strip the decimal point from a decimal string in plain notation, turning it into the
-/// unscaled integer of the decimal. e.g. `"-0.05"` -> `"-005"`.
-fn unscaled_digits(s: &str) -> Cow<'_, str> {
-    match s.split_once('.') {
-        Some((integer, fraction)) => Cow::Owned(format!("{integer}{fraction}")),
-        None => Cow::Borrowed(s),
-    }
+    let array = builder.finish();
+    array.validate_decimal_precision(precision)?;
+    Ok(Arc::new(array))
 }

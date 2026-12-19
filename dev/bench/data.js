@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1794473092074,
+  "lastUpdate": 1797675239272,
   "repoUrl": "https://github.com/arrow-udf/arrow-udf",
   "entries": {
     "Rust Benchmark": [
@@ -18035,6 +18035,108 @@ window.BENCHMARK_DATA = {
             "name": "sum/python",
             "value": 111752,
             "range": "± 1133",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "wangrunji0408@163.com",
+            "name": "Runji Wang",
+            "username": "wangrunji0408"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "3daf78308f628e5c7109d7e4c40cee648ab2867c",
+          "message": "feat(duckdb): support C API V2 for Arrow scalar and table functions (#166)\n\nDuckDB 2.0 can load the existing V1 extension, but it uses a different\nentrypoint and callback API for V2. The new opt-in `duckdb-v2` feature\nsupports scalar and table functions through duckdb-neo. Both APIs use\nthe same `#[function(\"hello(varchar) -> varchar\", duckdb = \"Hello\")]`\ndeclaration. V1 keeps `con.register_scalar_function::<Hello>(\"hello\")?`;\nV2 calls `Hello::register(extension)?`. Enabling both features generates\nboth implementations on the same type.\n\nThe adapter exchanges batches through DuckDB's Arrow C Data Interface,\npropagates UDF errors to SQL, and creates a fresh table reader per scan.\nThe example now exports the V2 entrypoint. The unstable ABI pins it to\n**DuckDB 2.0.1**; CI and both Rust bindings target that release.\nRemoving the bundled dev dependency lets integration tests use the\nconfigured shared library.\n\nValidation on macOS arm64:\n- Verified V1 alone, V2 alone (extension), and both features together.\n- Loaded the debug extension in the local Homebrew DuckDB 2.0.1 CLI. A\n10,000-row LIST query returned 7,500 non-null values summing to\n25,025,000; generate_numbers(10000) returned 10,000 rows summing to\n49,995,000.\n- Passed the extension SQLLogicTest suite on DuckDB 2.0.1, including\nNULLs, empty lists, empty table output and overflow errors.\n- Passed 20 UDF tests, 7 DuckDB V1 integration tests (linked to Homebrew\nlibduckdb), and 2 macro tests.\n- Passed formatting and Clippy with both DuckDB features enabled.\n\nCI compatibility: jobs building the JavaScript runtime use Rust 1.99.0\ntemporarily because Rust 1.100 rejects an inferred return type in\nrquickjs-core 0.6.2 (#162). The DuckDB extension jobs still use stable.\nThe rquickjs upgrade and its BigDecimal API changes remain separate in\n#163. All 36 JavaScript tests and workspace Clippy with all targets and\nfeatures passed locally on 1.99.0.",
+          "timestamp": "2026-12-19T10:04:39Z",
+          "tree_id": "fc803d8163962578867824349cd5dbd25ce7768d",
+          "url": "https://github.com/arrow-udf/arrow-udf/commit/3daf78308f628e5c7109d7e4c40cee648ab2867c"
+        },
+        "date": 1797675238662,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "gcd/native",
+            "value": 2922,
+            "range": "± 46",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "gcd/rust",
+            "value": 3002,
+            "range": "± 32",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "gcd/wasm",
+            "value": 11825,
+            "range": "± 1001",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "gcd/js",
+            "value": 139295,
+            "range": "± 1378",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "gcd/python",
+            "value": 125460,
+            "range": "± 1304",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "range/native",
+            "value": 14844,
+            "range": "± 2225",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "range/wasm",
+            "value": 225660,
+            "range": "± 18366",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "range/js",
+            "value": 3358974,
+            "range": "± 237937",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "range/python",
+            "value": 441880,
+            "range": "± 14234",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "decimal/js",
+            "value": 366384,
+            "range": "± 48594",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "decimal/python",
+            "value": 4473911,
+            "range": "± 53933",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "sum/js",
+            "value": 99157,
+            "range": "± 4796",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "sum/python",
+            "value": 78075,
+            "range": "± 1326",
             "unit": "ns/iter"
           }
         ]

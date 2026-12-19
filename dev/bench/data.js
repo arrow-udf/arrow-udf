@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797675239272,
+  "lastUpdate": 1797677569434,
   "repoUrl": "https://github.com/arrow-udf/arrow-udf",
   "entries": {
     "Rust Benchmark": [
@@ -18137,6 +18137,108 @@ window.BENCHMARK_DATA = {
             "name": "sum/python",
             "value": 78075,
             "range": "± 1326",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "wangrunji0408@163.com",
+            "name": "Runji Wang",
+            "username": "wangrunji0408"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "18056446497294aeff9ccb189a1cd3c44568df29",
+          "message": "feat(javascript)!: upgrade rquickjs to 0.15 and provide BigDecimal via big.js (#167)\n\nSupersedes #163. Closes #162.\n\nRust 1.100 cannot compile rquickjs-core 0.6.2. This brings Yuhao Su's\ndecimal migration from #163 onto current main and upgrades the\nJavaScript runtime to rquickjs 0.15.0. CI and benchmarks can use stable\nRust again, and docs.rs can include JavaScript.\n\nIn 0.15, a queued job can fail independently of the UDF promise. The\nruntime now retrieves the original exception from the same JS runtime\nand propagates it to the caller. A regression test covers an exception\nthrown inside queueMicrotask.\n\n### Breaking changes for JavaScript UDFs\n\nQuickJS-NG has no native BigDecimal. The bundled big.js implementation\nkeeps BigDecimal(\"1.5\") and plain string formatting, but changes how\ndecimals behave:\n\n- Replace `a + b` with `a.add(b)` and `a < b` with `a.cmp(b) < 0`. Use\n`a.eq(b)` for value equality.\n- `typeof` returns `\"object\"` instead of `\"bigdecimal\"`. Downstream type\nassertions, including RisingWave's JavaScript SQL tests, need updating.\n- Decimal128 and Decimal256 output rounds half-up to the requested\nscale, preserves the sign of negative fractions and rejects precision\noverflow.\n\nThe Python Flight concurrency test now checks worker overlap and output\norder directly instead of timing random sleeps.\n\n### Validation\n\nOn macOS arm64 with Rust 1.100.0:\n- 42 JavaScript and 9 fetch integration tests passed.\n- 12 doctests passed, 8 ignored.\n- Workspace formatting and Clippy passed with all targets and features\n(`-D warnings`).\n- Python Flight tests passed on Python 3.12 and 3.14 with PyArrow\n25.0.1.\n\n---------\n\nCo-authored-by: Yuhao Su <yuhaosu@outlook.com>\nCo-authored-by: Claude Fable 5.1 <noreply@anthropic.com>",
+          "timestamp": "2026-12-19T10:39:39Z",
+          "tree_id": "c58ee9de8b0c0a0a8a1fe0a85a5eeebdd3e88ed0",
+          "url": "https://github.com/arrow-udf/arrow-udf/commit/18056446497294aeff9ccb189a1cd3c44568df29"
+        },
+        "date": 1797677568559,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "gcd/native",
+            "value": 4165,
+            "range": "± 39",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "gcd/rust",
+            "value": 4272,
+            "range": "± 30",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "gcd/wasm",
+            "value": 21182,
+            "range": "± 1804",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "gcd/js",
+            "value": 208115,
+            "range": "± 2493",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "gcd/python",
+            "value": 205330,
+            "range": "± 1998",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "range/native",
+            "value": 25963,
+            "range": "± 439",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "range/wasm",
+            "value": 356142,
+            "range": "± 33424",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "range/js",
+            "value": 5153107,
+            "range": "± 53463",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "range/python",
+            "value": 724153,
+            "range": "± 6254",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "decimal/js",
+            "value": 3028165,
+            "range": "± 24889",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "decimal/python",
+            "value": 6497888,
+            "range": "± 77972",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "sum/js",
+            "value": 127397,
+            "range": "± 5598",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "sum/python",
+            "value": 125775,
+            "range": "± 2497",
             "unit": "ns/iter"
           }
         ]

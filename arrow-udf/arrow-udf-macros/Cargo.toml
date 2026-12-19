@@ -11,6 +11,8 @@ repository.workspace = true
 proc-macro = true
 
 [features]
+duckdb = []
+duckdb-v2 = []
 global_registry = []
 
 [dependencies]

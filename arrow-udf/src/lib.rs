@@ -23,6 +23,8 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 #[cfg(feature = "duckdb")]
 pub mod duckdb;
+#[cfg(feature = "duckdb-v2")]
+pub mod duckdb_v2;
 pub mod ffi;
 #[cfg(feature = "global_registry")]
 pub mod sig;
@@ -41,6 +43,10 @@ pub mod codegen {
     pub use arrow_array;
     pub use arrow_schema;
     pub use chrono;
+    #[cfg(feature = "duckdb")]
+    pub use duckdb;
+    #[cfg(feature = "duckdb-v2")]
+    pub use duckdb_neo;
     pub use genawaiter2;
     #[cfg(feature = "global_registry")]
     pub use linkme;

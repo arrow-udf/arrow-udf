@@ -9,10 +9,12 @@ license.workspace = true
 repository.workspace = true
 
 [features]
-duckdb = ["dep:duckdb", "dep:arrow-buffer", "dep:arrow-select"]
+duckdb-v2 = ["arrow-udf-macros/duckdb-v2", "dep:duckdb-neo", "arrow-array/ffi"]
+duckdb = ["arrow-udf-macros/duckdb", "dep:duckdb", "dep:arrow-buffer", "dep:arrow-select"]
 global_registry = ["linkme", "arrow-udf-macros/global_registry"]
 
 [dependencies]
+duckdb-neo = { version = "=0.20001.0", optional = true, default-features = false }
 arrow-arith.workspace = true
 arrow-array.workspace = true
 arrow-buffer = { workspace = true, optional = true }
@@ -25,7 +27,7 @@ genawaiter2 = "0.100.1"
 linkme = { version = "0.3", optional = true }
 rust_decimal = "1"
 serde_json = "1"
-duckdb = { version = "=1.20000.1", features = [
+duckdb = { version = "=1.20001.0", features = [
     "vscalar",
     "vscalar-arrow",
     "vtab-arrow",
@@ -33,5 +35,4 @@ duckdb = { version = "=1.20000.1", features = [
 
 [dev-dependencies]
 arrow-cast = { workspace = true, features = ["prettyprint"] }
-duckdb = { version = "=1.20000.1", features = ["bundled"] }
 expect-test = "1"

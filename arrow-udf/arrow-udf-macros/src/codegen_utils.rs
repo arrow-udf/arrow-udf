@@ -60,11 +60,27 @@ impl FunctionAttr {
             true => quote! { table_wrapper },
             false => quote! { scalar_wrapper },
         };
-        let duckdb_impl = self.duckdb.as_ref().map(|struct_name| {
-            if self.is_table_function {
-                self.generate_duckdb_table_impl(struct_name, &eval_name)
-            } else {
-                self.generate_duckdb_scalar_impl(struct_name, &eval_name)
+        let duckdb_impl = self.duckdb.as_ref().map(|name| {
+            let ident = format_ident!("{}", name);
+            // Before the feature flags, callers could supply their own duckdb crate.
+            let v1 = cfg!(any(feature = "duckdb", not(feature = "duckdb-v2"))).then(|| {
+                let duckdb = if cfg!(feature = "duckdb") {
+                    quote! { ::arrow_udf::codegen::duckdb }
+                } else {
+                    quote! { ::duckdb }
+                };
+                if self.is_table_function {
+                    self.generate_duckdb_table_impl(&ident, &eval_name, &duckdb)
+                } else {
+                    self.generate_duckdb_scalar_impl(&ident, &eval_name, &duckdb)
+                }
+            });
+            let v2 = cfg!(feature = "duckdb-v2")
+                .then(|| self.generate_duckdb_v2_impl(&ident, &eval_name));
+            quote! {
+                pub struct #ident;
+                #v1
+                #v2
             }
         });
 
@@ -119,31 +135,55 @@ impl FunctionAttr {
         })
     }
 
-    fn generate_duckdb_scalar_impl(&self, struct_name: &str, eval_name: &Ident) -> TokenStream2 {
-        let struct_ident = format_ident!("{}", struct_name);
+    fn generate_duckdb_v2_impl(&self, ident: &Ident, eval_name: &Ident) -> TokenStream2 {
+        let args = self.args.iter().map(|ty| data_type(ty));
+        let ret = data_type(&self.ret);
+        let name = &self.name;
+        let volatile = self.volatile;
+        let adapter = if self.is_table_function {
+            quote! { register_table(extension, #name, &[#(#args),*], #ret, #eval_name) }
+        } else {
+            quote! { register_scalar(extension, #name, &[#(#args),*], #ret, #eval_name, #volatile) }
+        };
+        quote! {
+            impl #ident {
+                pub fn register(
+                    extension: &::arrow_udf::codegen::duckdb_neo::extension::Extension,
+                ) -> ::arrow_udf::codegen::duckdb_neo::Result<()> {
+                    use ::arrow_udf::codegen::arrow_schema;
+                    ::arrow_udf::duckdb_v2::#adapter
+                }
+            }
+        }
+    }
+
+    fn generate_duckdb_scalar_impl(
+        &self,
+        struct_ident: &Ident,
+        eval_name: &Ident,
+        duckdb: &TokenStream2,
+    ) -> TokenStream2 {
         let arg_types = self.args.iter().map(|ty| data_type(ty));
         let ret_type = data_type(&self.ret);
         let has_list_input = self.args.iter().any(|ty| ty.ends_with("[]"));
         if has_list_input {
             return quote! {
-                pub struct #struct_ident;
-
-                impl ::duckdb::vscalar::VScalar for #struct_ident {
+                impl #duckdb::vscalar::VScalar for #struct_ident {
                     type State = ();
 
                     fn invoke(
                         _: &Self::State,
-                        input: &mut ::duckdb::core::DataChunkHandle,
-                        output: &mut dyn ::duckdb::vtab::arrow::WritableVector,
+                        input: &mut #duckdb::core::DataChunkHandle,
+                        output: &mut dyn #duckdb::vtab::arrow::WritableVector,
                     ) -> Result<(), Box<dyn std::error::Error>> {
                         let array = unsafe { ::arrow_udf::duckdb::invoke_scalar_with_lists(#eval_name, input)? };
-                        ::duckdb::vtab::arrow::write_arrow_array_to_vector(&array, output)
+                        #duckdb::vtab::arrow::write_arrow_array_to_vector(&array, output)
                     }
 
-                    fn signatures() -> Vec<::duckdb::vscalar::ScalarFunctionSignature> {
+                    fn signatures() -> Vec<#duckdb::vscalar::ScalarFunctionSignature> {
                         use ::arrow_udf::codegen::arrow_schema;
-                        use ::duckdb::vtab::arrow::to_duckdb_logical_type;
-                        vec![::duckdb::vscalar::ScalarFunctionSignature::exact(
+                        use #duckdb::vtab::arrow::to_duckdb_logical_type;
+                        vec![#duckdb::vscalar::ScalarFunctionSignature::exact(
                             vec![#(to_duckdb_logical_type(&#arg_types).expect("type should be converted")),*],
                             to_duckdb_logical_type(&#ret_type).expect("type should be converted"),
                         )]
@@ -152,22 +192,20 @@ impl FunctionAttr {
             };
         }
         quote! {
-            pub struct #struct_ident;
-
-            impl ::duckdb::vscalar::arrow::VArrowScalar for #struct_ident {
+            impl #duckdb::vscalar::arrow::VArrowScalar for #struct_ident {
                 type State = ();
 
                 fn invoke(
                     _: &Self::State,
-                    input: ::duckdb::arrow::array::RecordBatch,
-                ) -> ::duckdb::Result<std::sync::Arc<dyn ::duckdb::arrow::array::Array>, Box<dyn std::error::Error>> {
+                    input: #duckdb::arrow::array::RecordBatch,
+                ) -> #duckdb::Result<std::sync::Arc<dyn #duckdb::arrow::array::Array>, Box<dyn std::error::Error>> {
                     let batch = #eval_name(&input)?;
                     Ok(batch.column(0).clone())
                 }
 
-                fn signatures() -> Vec<::duckdb::vscalar::arrow::ArrowFunctionSignature> {
+                fn signatures() -> Vec<#duckdb::vscalar::arrow::ArrowFunctionSignature> {
                     use ::arrow_udf::codegen::arrow_schema;
-                    vec![::duckdb::vscalar::arrow::ArrowFunctionSignature::exact(
+                    vec![#duckdb::vscalar::arrow::ArrowFunctionSignature::exact(
                         vec![#(#arg_types),*],
                         #ret_type
                     )]
@@ -176,9 +214,13 @@ impl FunctionAttr {
         }
     }
 
-    fn generate_duckdb_table_impl(&self, struct_name: &str, eval_name: &Ident) -> TokenStream2 {
-        let struct_ident = format_ident!("{}", struct_name);
-        let bind_data_ident = format_ident!("{}BindData", struct_name);
+    fn generate_duckdb_table_impl(
+        &self,
+        struct_ident: &Ident,
+        eval_name: &Ident,
+        duckdb: &TokenStream2,
+    ) -> TokenStream2 {
+        let bind_data_ident = format_ident!("{}BindData", struct_ident);
         let arg_types: Vec<_> = self.args.iter().map(|ty| data_type(ty)).collect();
         let ret_type = data_type(&self.ret);
 
@@ -190,20 +232,18 @@ impl FunctionAttr {
                 result_reader: ::std::sync::Mutex<Box<dyn ::arrow_udf::codegen::arrow_array::RecordBatchReader + Send>>,
             }
 
-            pub struct #struct_ident;
-
-            impl ::duckdb::vtab::VTab for #struct_ident {
+            impl #duckdb::vtab::VTab for #struct_ident {
                 type BindData = #bind_data_ident;
                 type InitData = ();
 
-                fn bind(bind: &::duckdb::vtab::BindInfo) -> Result<Self::BindData, Box<dyn std::error::Error>> {
+                fn bind(bind: &#duckdb::vtab::BindInfo) -> Result<Self::BindData, Box<dyn std::error::Error>> {
                     use ::arrow_udf::codegen::arrow_schema;
 
                     // Create input RecordBatch from DuckDB parameters
                     let input_batch = { #create_input_batch };
 
                     // Add result column for the table function output
-                    let logical_type = ::duckdb::vtab::arrow::to_duckdb_logical_type(&#ret_type)?;
+                    let logical_type = #duckdb::vtab::arrow::to_duckdb_logical_type(&#ret_type)?;
                     bind.add_result_column("value", logical_type);
 
                     // Call the arrow-udf table function and store the reader
@@ -214,13 +254,13 @@ impl FunctionAttr {
                     })
                 }
 
-                fn init(_init: &::duckdb::vtab::InitInfo) -> Result<Self::InitData, Box<dyn std::error::Error>> {
+                fn init(_init: &#duckdb::vtab::InitInfo) -> Result<Self::InitData, Box<dyn std::error::Error>> {
                     Ok(())
                 }
 
                 fn func(
-                    func: &::duckdb::vtab::TableFunctionInfo<Self>,
-                    output: &mut ::duckdb::core::DataChunkHandle,
+                    func: &#duckdb::vtab::TableFunctionInfo<Self>,
+                    output: &mut #duckdb::core::DataChunkHandle,
                 ) -> Result<(), Box<dyn std::error::Error>> {
                     let bind_data = func.get_bind_data();
                     let mut reader_lock = bind_data.result_reader.lock().unwrap();
@@ -232,7 +272,7 @@ impl FunctionAttr {
                         // Arrow-udf table functions return 2+ columns: [row_index, data, error?]
                         // We only want the data column (index 1) for DuckDB
                         let single_column_batch = batch.project(&[1])?;
-                        ::duckdb::vtab::arrow::record_batch_to_duckdb_data_chunk(&single_column_batch, output)?;
+                        #duckdb::vtab::arrow::record_batch_to_duckdb_data_chunk(&single_column_batch, output)?;
                     } else {
                         // No more batches, signal end of data
                         output.set_len(0);
@@ -241,9 +281,9 @@ impl FunctionAttr {
                     Ok(())
                 }
 
-                fn parameters() -> Option<Vec<::duckdb::core::LogicalTypeHandle>> {
+                fn parameters() -> Option<Vec<#duckdb::core::LogicalTypeHandle>> {
                     use ::arrow_udf::codegen::arrow_schema;
-                    use ::duckdb::vtab::arrow::to_duckdb_logical_type;
+                    use #duckdb::vtab::arrow::to_duckdb_logical_type;
                     let logical_types: Result<Vec<_>, _> = [#(#arg_types),*].iter().map(to_duckdb_logical_type).collect();
                     logical_types.ok()
                 }
@@ -710,7 +750,7 @@ impl FunctionAttr {
 pub fn data_type(ty: &str) -> TokenStream2 {
     if let Some(ty) = ty.strip_suffix("[]") {
         let inner = field("item", ty);
-        quote! { arrow_schema::DataType::List(Arc::new(#inner)) }
+        quote! { arrow_schema::DataType::List(::std::sync::Arc::new(#inner)) }
     } else if let Some(s) = ty.strip_prefix("struct ") {
         let struct_type = format_ident!("{}", s);
         quote! { arrow_schema::DataType::Struct(#struct_type::fields()) }

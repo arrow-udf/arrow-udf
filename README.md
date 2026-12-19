@@ -30,7 +30,7 @@ The functions can be executed natively, or in WebAssembly, or in a [remote serve
 - `arrow-udf-runtime/wasm`: You first create a `Runtime` with compiled WASM binary, and then `find_function` and call it.
 - `arrow-udf-runtime/remote`: You start a `Client` to call the function running in a remote `Server` process.
 
-You can also use this library to add custom functions to DuckDB, see [arrow-udf-duckdb-example].
+For DuckDB, use the `duckdb` feature for the stable V1 C API or `duckdb-v2` for the version-specific V2 extension API. See [arrow-udf-duckdb-example].
 
 [arrow-udf-duckdb-example]: ./arrow-udf-duckdb-example
 

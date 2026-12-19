@@ -3,7 +3,6 @@
 use arrow_udf::function;
 use duckdb::{Connection, Result};
 use std::error::Error;
-use std::sync::Arc;
 
 #[function("hello_duckdb(varchar) -> varchar", duckdb = "HelloDuckdb")]
 fn hello_duckdb(name: &str) -> String {

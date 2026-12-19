@@ -12,7 +12,41 @@ Catalog Error: Scalar Function with name hello does not exist!
 require arrow_udf_duckdb_example
 
 # Confirm the extension works
-query I
+query T
 SELECT hello('Sam');
 ----
 Hello Sam!
+
+query T
+SELECT split_words('one two')::VARCHAR;
+----
+[one, two]
+
+query ITT
+SELECT len(split_words('')), split_words(NULL) IS NULL, hello(NULL) IS NULL;
+----
+0	true	true
+
+# Mix constant, varying, empty and NULL list vectors across multiple chunks.
+query II
+SELECT count(v), sum(v) FROM (
+    SELECT sum_lists([1, 2], CASE i % 4 WHEN 0 THEN NULL WHEN 1 THEN [] ELSE [i::INT] END) AS v
+    FROM range(10000) t(i)
+);
+----
+7500	25025000
+
+query II
+SELECT count(*), sum(value) FROM generate_numbers(10000);
+----
+10000	49995000
+
+query I
+SELECT count(*) FROM generate_numbers(0);
+----
+0
+
+statement error
+SELECT sum_lists([2147483647], [1]);
+----
+sum_lists overflow

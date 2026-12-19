@@ -10,6 +10,8 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  # rquickjs-core 0.6.2 relies on never-type fallback removed in Rust 1.100 (#162).
+  RUNTIME_RUST_VERSION: "1.99.0"
 
 jobs:
   fmt:
@@ -22,7 +24,8 @@ jobs:
       - uses: actions-rs/toolchain@v1
         with:
           profile: minimal
-          toolchain: stable
+          toolchain: ${{ env.RUNTIME_RUST_VERSION }}
+          override: true
           components: rustfmt, clippy
       - name: Check code format
         uses: actions-rs/cargo@v1
@@ -53,12 +56,13 @@ jobs:
       - uses: actions-rs/toolchain@v1
         with:
           profile: minimal
-          toolchain: stable
+          toolchain: ${{ env.RUNTIME_RUST_VERSION }}
+          override: true
           target: wasm32-wasip1
       - name: Install duckdb on Ubuntu
         if: ${{ matrix.os == 'ubuntu-latest' }}
         run: |
-          wget https://github.com/duckdb/duckdb/releases/download/v2.0.0/duckdb-shared-libs-linux-amd64.tar.gz
+          wget https://github.com/duckdb/duckdb/releases/download/v2.0.1/duckdb-shared-libs-linux-amd64.tar.gz
           mkdir -p libduckdb
           tar -xzf duckdb-shared-libs-linux-amd64.tar.gz -C libduckdb
           echo "DUCKDB_LIB_DIR=$PWD/libduckdb" >> $GITHUB_ENV
@@ -68,7 +72,7 @@ jobs:
       - name: Install duckdb on macOS
         if: ${{ matrix.os == 'macos-latest' }}
         run: |
-          wget https://github.com/duckdb/duckdb/releases/download/v2.0.0/duckdb-shared-libs-osx-universal.tar.gz
+          wget https://github.com/duckdb/duckdb/releases/download/v2.0.1/duckdb-shared-libs-osx-universal.tar.gz
           mkdir -p libduckdb
           tar -xzf duckdb-shared-libs-osx-universal.tar.gz -C libduckdb
           echo "DUCKDB_LIB_DIR=$PWD/libduckdb" >> $GITHUB_ENV
@@ -128,6 +132,11 @@ jobs:
         with:
           java-version: '11'
           distribution: 'temurin'
+      - uses: actions-rs/toolchain@v1
+        with:
+          profile: minimal
+          toolchain: ${{ env.RUNTIME_RUST_VERSION }}
+          override: true
       - name: Test Java UDF Server
         run: |
           cd arrow-udf-remote/java

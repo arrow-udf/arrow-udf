@@ -9,8 +9,8 @@ license.workspace = true
 repository.workspace = true
 
 [features]
-duckdb-v2 = ["dep:duckdb-neo", "arrow-array/ffi"]
-duckdb = ["dep:duckdb", "dep:arrow-buffer", "dep:arrow-select"]
+duckdb-v2 = ["arrow-udf-macros/duckdb-v2", "dep:duckdb-neo", "arrow-array/ffi"]
+duckdb = ["arrow-udf-macros/duckdb", "dep:duckdb", "dep:arrow-buffer", "dep:arrow-select"]
 global_registry = ["linkme", "arrow-udf-macros/global_registry"]
 
 [dependencies]

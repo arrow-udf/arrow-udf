@@ -82,8 +82,6 @@ impl Parse for FunctionAttr {
                 parsed.output = Some(get_value()?);
             } else if meta.path().is_ident("duckdb") {
                 parsed.duckdb = Some(get_value()?);
-            } else if meta.path().is_ident("duckdb_v2") {
-                parsed.duckdb_v2 = Some(get_value()?);
             } else if meta.path().is_ident("volatile") {
                 parsed.volatile = true;
             } else if meta.path().is_ident("append_only") {

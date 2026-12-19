@@ -33,7 +33,7 @@ impl ::arrow_udf::types::StructType for Data {
             arrow_schema::DataType::Utf8, true), arrow_schema::Field::new("binary",
             arrow_schema::DataType::Binary, true),
             arrow_schema::Field::new("string_array",
-            arrow_schema::DataType::List(Arc::new(arrow_schema::Field::new("item",
+            arrow_schema::DataType::List(::std::sync::Arc::new(arrow_schema::Field::new("item",
             arrow_schema::DataType::Utf8, true))), true),
             arrow_schema::Field::new("struct_",
             arrow_schema::DataType::Struct(KeyValue::fields()), true)

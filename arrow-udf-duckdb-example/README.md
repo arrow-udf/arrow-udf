@@ -2,26 +2,28 @@
 
 This example targets **DuckDB 2.0.1**. The V2 extension ABI is unstable:
 the DuckDB executable, extension metadata, entrypoint and duckdb-neo bindings
-must match the same DuckDB release. For the stable V1 API, keep using the
-`duckdb` feature and `duckdb = "TypeName"` attribute.
+must match the same DuckDB release.
 
-Enable `arrow-udf/duckdb-v2` and `duckdb-neo/build-extension` as in
-[Cargo.toml](Cargo.toml). The `duckdb_v2` attribute names a registration
-function; the SQL name comes from the UDF signature. Call the generated
-function from the V2 extension entrypoint:
+Both APIs use the same `duckdb = "TypeName"` attribute. The feature selects
+which registration code is generated for that type:
+
+- V1: enable `arrow-udf/duckdb` and use `con.register_scalar_function::<DoubleIt>("double_it")?` (or `register_table_function` for a table function).
+- V2: enable `arrow-udf/duckdb-v2` and `duckdb-neo/build-extension` as in
+  [Cargo.toml](Cargo.toml). Call `DoubleIt::register(ext)?` in the extension
+  entrypoint. The SQL name comes from the UDF signature.
 
 ```rust
 use arrow_udf::function;
 use duckdb_neo::{duckdb_entrypoint_c_api_v2, extension::Extension};
 
-#[function("double_it(int32) -> int64", duckdb_v2 = "register_double")]
+#[function("double_it(int32) -> int64", duckdb = "DoubleIt")]
 fn double_it(x: i32) -> i64 {
     i64::from(x) * 2
 }
 
 #[duckdb_entrypoint_c_api_v2(extension_name = "my_extension", api_version = "v2.0.1")]
 pub fn init(ext: &Extension) -> Result<(), Box<dyn std::error::Error>> {
-    register_double(ext)?;
+    DoubleIt::register(ext)?;
     Ok(())
 }
 ```

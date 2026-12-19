@@ -13,11 +13,10 @@
 # limitations under the License.
 
 from decimal import Decimal
-import random
+import threading
 from arrow_udf import udf, UdfServer, DecimalType, JsonType
 import pyarrow as pa
 import pyarrow.flight as flight
-import time
 import datetime
 from typing import Any
 
@@ -25,8 +24,6 @@ from typing import Any
 def flight_server():
     server = UdfServer(location="localhost:8815")
     server.add_function(add)
-    server.add_function(wait)
-    server.add_function(wait_concurrent)
     server.add_function(return_all)
     return server
 
@@ -40,18 +37,6 @@ def flight_client():
 @udf(input_types=["INT", "INT"], result_type="INT")
 def add(x, y):
     return x + y
-
-
-@udf(input_types=["INT"], result_type="INT")
-def wait(x):
-    time.sleep(random.choice([0.00, 0.01, 0.02]))
-    return x
-
-
-@udf(input_types=["INT"], result_type="INT", io_threads=32)
-def wait_concurrent(x):
-    time.sleep(random.choice([0.00, 0.01, 0.02]))
-    return x
 
 
 @udf(
@@ -205,68 +190,42 @@ def test_simple():
 
 
 def test_io_concurrency():
-    LEN = 64
-    data = pa.Table.from_arrays([pa.array(range(0, LEN))], names=["x"])
-    batches = data.to_batches(max_chunksize=512)
+    serial_threads = set()
+    second_row_started = threading.Event()
 
+    @udf(input_types=["INT"], result_type="INT")
+    def serial(x):
+        serial_threads.add(threading.get_ident())
+        return x
+
+    @udf(input_types=["INT"], result_type="INT", io_threads=2)
+    def concurrent(x):
+        # Row 0 can only finish if another worker starts row 1. The timeout
+        # bounds a deadlock if execution regresses to a single worker.
+        if x == 0 and not second_row_started.wait(timeout=10):
+            raise TimeoutError("row 1 did not start while row 0 was waiting")
+        if x == 1:
+            second_row_started.set()
+        return x
+
+    values = pa.array(range(64), type=pa.int32())
+    batch = pa.record_batch([values], names=["x"])
     with flight_client() as client, flight_server() as server:
-        # Single-threaded function takes a long time
-        flight_info = flight.FlightDescriptor.for_path(b"wait")
-        writer, reader = client.do_exchange(descriptor=flight_info)
-        chunks = []
-        with writer:
-            writer.begin(schema=data.schema)
-            for batch in batches:
+        server.add_function(serial)
+        server.add_function(concurrent)
+        for name in ("serial", "concurrent"):
+            descriptor = flight.FlightDescriptor.for_path(name.encode())
+            writer, reader = client.do_exchange(descriptor=descriptor)
+            with writer:
+                writer.begin(batch.schema)
                 writer.write_batch(batch)
-            writer.done_writing()
-            start_time = time.time()
+                writer.done_writing()
+                result = reader.read_all()
 
-            total_len = 0
-            for chunk in reader:
-                total_len += len(chunk.data)
-                chunks.append(chunk)
+            # Both modes must preserve every row in input order.
+            assert result.column(name).combine_chunks().equals(values)
 
-            assert total_len == LEN
-
-            elapsed_time = time.time() - start_time  # ~0.64s
-            assert elapsed_time > 0.5
-
-        # Check that the results in the chunks are in input order
-        pos = 0
-        for chunk in chunks:
-            assert chunk.data.column("wait").equals(
-                pa.array(range(pos, pos + len(chunk.data)), type=pa.int32())
-            )
-            pos += len(chunk.data)
-
-        # Multi-threaded I/O bound function will take a much shorter time
-        flight_info = flight.FlightDescriptor.for_path(b"wait_concurrent")
-        writer, reader = client.do_exchange(descriptor=flight_info)
-        chunks = []
-        with writer:
-            writer.begin(schema=data.schema)
-            for batch in batches:
-                writer.write_batch(batch)
-            writer.done_writing()
-            start_time = time.time()
-
-            total_len = 0
-            for chunk in reader:
-                total_len += len(chunk.data)
-                chunks.append(chunk)
-
-            assert total_len == LEN
-
-            elapsed_time = time.time() - start_time
-            assert elapsed_time < 0.25
-
-        # Check that the results in the chunks are in input order
-        pos = 0
-        for chunk in chunks:
-            assert chunk.data.column("wait_concurrent").equals(
-                pa.array(range(pos, pos + len(chunk.data)), type=pa.int32())
-            )
-            pos += len(chunk.data)
+    assert len(serial_threads) == 1
 
 
 def test_all_types():

@@ -1685,6 +1685,33 @@ export async function echo(x) {
 }
 
 #[tokio::test]
+async fn test_queued_job_exception() {
+    let mut runtime = Runtime::new().await.unwrap();
+    runtime
+        .add_function(
+            "fail_in_job",
+            DataType::Int32,
+            r#"
+            export async function fail_in_job(x) {
+                queueMicrotask(() => { throw new Error("queued UDF failure"); });
+                return await Promise.resolve(x);
+            }
+            "#,
+            FunctionOptions::default().async_mode(),
+        )
+        .await
+        .unwrap();
+    let input =
+        RecordBatch::try_from_iter([("x", Arc::new(Int32Array::from(vec![1])) as ArrayRef)])
+            .unwrap();
+    let error = runtime.call("fail_in_job", &input).await.unwrap_err();
+    assert!(
+        error.to_string().contains("queued UDF failure"),
+        "{error:#}"
+    );
+}
+
+#[tokio::test]
 async fn test_async_range() {
     let mut runtime = Runtime::new().await.unwrap();
 
@@ -1760,7 +1787,8 @@ async fn test_async_rust_fn() {
                 )
                 .unwrap();
         })
-        .await;
+        .await
+        .unwrap();
 
     runtime
         .add_function(

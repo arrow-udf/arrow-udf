@@ -10,8 +10,6 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
-  # rquickjs-core 0.6.2 relies on never-type fallback removed in Rust 1.100 (#162).
-  RUNTIME_RUST_VERSION: "1.99.0"
 
 jobs:
   fmt:
@@ -24,8 +22,7 @@ jobs:
       - uses: actions-rs/toolchain@v1
         with:
           profile: minimal
-          toolchain: ${{ env.RUNTIME_RUST_VERSION }}
-          override: true
+          toolchain: stable
           components: rustfmt, clippy
       - name: Check code format
         uses: actions-rs/cargo@v1
@@ -56,8 +53,7 @@ jobs:
       - uses: actions-rs/toolchain@v1
         with:
           profile: minimal
-          toolchain: ${{ env.RUNTIME_RUST_VERSION }}
-          override: true
+          toolchain: stable
           target: wasm32-wasip1
       - name: Install duckdb on Ubuntu
         if: ${{ matrix.os == 'ubuntu-latest' }}
@@ -132,11 +128,6 @@ jobs:
         with:
           java-version: '11'
           distribution: 'temurin'
-      - uses: actions-rs/toolchain@v1
-        with:
-          profile: minimal
-          toolchain: ${{ env.RUNTIME_RUST_VERSION }}
-          override: true
       - name: Test Java UDF Server
         run: |
           cd arrow-udf-remote/java

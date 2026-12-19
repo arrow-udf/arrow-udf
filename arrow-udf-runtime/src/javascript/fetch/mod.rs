@@ -25,7 +25,7 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::check_exception;
+use super::{check_exception, run_js};
 
 mod response;
 
@@ -98,7 +98,7 @@ impl<'js> rquickjs::IntoJs<'js> for SendHttpRequest {
 /// Enable fetch API in the given `AsyncContext`.
 pub async fn enable_fetch(rt: &AsyncRuntime, ctx: &AsyncContext) -> anyhow::Result<()> {
     rt.set_loader(BUNDLE, BUNDLE).await;
-    ctx.async_with(async |ctx| {
+    run_js(ctx, async |ctx| {
         ctx.globals()
             .set("sendHttpRequest", SendHttpRequest)
             .map_err(|e| check_exception(e, &ctx))?;

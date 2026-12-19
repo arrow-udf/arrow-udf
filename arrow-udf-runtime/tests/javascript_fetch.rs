@@ -35,7 +35,8 @@ async fn run_async_js_code(context: &AsyncContext, js_code: &str) {
                 .inspect_err(|e| inspect_error(e, &ctx))
                 .unwrap();
         })
-        .await;
+        .await
+        .unwrap();
 }
 
 #[tokio::test]

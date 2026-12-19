@@ -23,9 +23,7 @@ jobs:
       - uses: actions-rs/toolchain@v1
         with:
           profile: minimal
-          # Keep in sync with ci.yml until rquickjs 0.6 is replaced (#162).
-          toolchain: "1.99.0"
-          override: true
+          toolchain: stable
           target: wasm32-wasip1
       - name: Build UDF
         run: cargo build --release -p arrow-udf-example --target wasm32-wasip1

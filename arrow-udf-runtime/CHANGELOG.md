@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Update `rquickjs` version from `0.6` to `0.12`. The JavaScript engine is now quickjs-ng.
+- Update `rquickjs` version from `0.6` to `0.15`. The JavaScript engine is now quickjs-ng.
 
 ## [0.10.0] - 2026-09-03
 

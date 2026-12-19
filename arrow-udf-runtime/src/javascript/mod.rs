@@ -25,11 +25,10 @@ use anyhow::{Context as _, Result, anyhow, bail};
 use arrow_array::{Array, ArrayRef, BooleanArray, RecordBatch, builder::Int32Builder};
 use arrow_schema::{DataType, Field, FieldRef, Schema, SchemaRef};
 use futures_util::{FutureExt, Stream};
-use rquickjs::context::intrinsic::{All, Base};
 pub use rquickjs::runtime::MemoryUsage;
 use rquickjs::{
     Array as JsArray, AsyncContext, AsyncRuntime, Ctx, FromJs, IteratorJs as _, Module, Object,
-    Persistent, Promise, Value, async_with, function::Args, module::Evaluated,
+    Persistent, Promise, Value, function::Args, module::Evaluated,
 };
 
 use crate::CallMode;
@@ -38,6 +37,11 @@ use crate::into_field::IntoField;
 #[cfg(feature = "javascript-fetch")]
 mod fetch;
 mod jsarrow;
+
+/// The bundled [big.js](https://github.com/MikeMcl/big.js) library and the shim that exposes it
+/// as the global `BigDecimal`. See `bigdecimal/LICENCE.md` for its license.
+const BIG_JS: &str = include_str!("bigdecimal/big.js");
+const BIGDECIMAL_JS: &str = include_str!("bigdecimal/bigdecimal.js");
 
 /// A runtime to execute user defined functions in JavaScript.
 ///
@@ -105,9 +109,9 @@ struct Aggregate {
     options: AggregateOptions,
 }
 
-// This is required to pass `Function` and `Aggregate` from `async_with!` to outside.
+// This is required to pass `Function` and `Aggregate` from `AsyncContext::async_with` to outside.
 // Otherwise, the compiler will complain that `*mut JSRuntime` cannot be sent between threads safely
-// SAFETY: We ensure the `JSRuntime` used in `async_with!` is same as the caller's.
+// SAFETY: We ensure the `JSRuntime` used in `async_with` is same as the caller's.
 // The `parallel` feature of `rquickjs` is enabled, so itself can't ensure this.
 unsafe impl Send for Function {}
 unsafe impl Sync for Function {}
@@ -200,9 +204,20 @@ impl Runtime {
     /// ```
     pub async fn new() -> Result<Self> {
         let runtime = AsyncRuntime::new().context("failed to create quickjs runtime")?;
-        let context = AsyncContext::custom::<(Base, All)>(&runtime)
+        let context = AsyncContext::full(&runtime)
             .await
             .context("failed to create quickjs context")?;
+
+        // Define `BigDecimal` before any user code runs, as the engine has no decimal type.
+        context
+            .with(|ctx| {
+                ctx.eval::<(), _>(BIG_JS)
+                    .map_err(|e| check_exception(e, &ctx))?;
+                ctx.eval::<(), _>(BIGDECIMAL_JS)
+                    .map_err(|e| check_exception(e, &ctx))
+            })
+            .await
+            .context("failed to define BigDecimal")?;
 
         Ok(Self {
             functions: HashMap::new(),
@@ -332,19 +347,20 @@ impl Runtime {
         code: &str,
         options: FunctionOptions,
     ) -> Result<()> {
-        let function = async_with!(self.context => |ctx| {
+        let function = run_js(&self.context, async |ctx| {
             let (module, _) = Module::declare(ctx.clone(), name, code)
                 .map_err(|e| check_exception(e, &ctx))
                 .context("failed to declare module")?
                 .eval()
                 .map_err(|e| check_exception(e, &ctx))
                 .context("failed to evaluate module")?;
-            let function = Self::get_function(&ctx, &module, options.handler.as_deref().unwrap_or(name))?;
+            let function =
+                Self::get_function(&ctx, &module, options.handler.as_deref().unwrap_or(name))?;
             Ok(Function {
                 function,
                 return_field: return_type.into_field(name).into(),
                 options,
-            }) as Result<Function>
+            })
         })
         .await?;
         self.functions.insert(name.to_string(), function);
@@ -428,7 +444,7 @@ impl Runtime {
         code: &str,
         options: AggregateOptions,
     ) -> Result<()> {
-        let aggregate = async_with!(self.context => |ctx| {
+        let aggregate = run_js(&self.context, async |ctx| {
             let (module, _) = Module::declare(ctx.clone(), name, code)
                 .map_err(|e| check_exception(e, &ctx))
                 .context("failed to declare module")?
@@ -444,7 +460,7 @@ impl Runtime {
                 finish: Self::get_function(&ctx, &module, "finish").ok(),
                 merge: Self::get_function(&ctx, &module, "merge").ok(),
                 options,
-            }) as Result<Aggregate>
+            })
         })
         .await?;
 
@@ -480,7 +496,7 @@ impl Runtime {
     pub async fn call(&self, name: &str, input: &RecordBatch) -> Result<RecordBatch> {
         let function = self.functions.get(name).context("function not found")?;
 
-        async_with!(self.context => |ctx| {
+        run_js(&self.context, async |ctx| {
             if function.options.is_batched {
                 self.call_batched_function(&ctx, function, input).await
             } else {
@@ -692,19 +708,21 @@ impl Runtime {
     /// ```
     pub async fn create_state(&self, name: &str) -> Result<ArrayRef> {
         let aggregate = self.aggregates.get(name).context("function not found")?;
-        let state = async_with!(self.context => |ctx| {
+        run_js(&self.context, async |ctx| {
             let create_state = aggregate.create_state.clone().restore(&ctx)?;
             let state = self
-                .call_user_fn(&ctx, &create_state, Args::new(ctx.clone(), 0), aggregate.options.is_async)
+                .call_user_fn(
+                    &ctx,
+                    &create_state,
+                    Args::new(ctx.clone(), 0),
+                    aggregate.options.is_async,
+                )
                 .await
                 .context("failed to call create_state")?;
-            let state = self
-                .converter
-                .build_array(&aggregate.state_field, &ctx, vec![state])?;
-            Ok(state) as Result<_>
+            self.converter
+                .build_array(&aggregate.state_field, &ctx, vec![state])
         })
-        .await?;
-        Ok(state)
+        .await
     }
 
     /// Call accumulate of an aggregate function.
@@ -731,7 +749,7 @@ impl Runtime {
     ) -> Result<ArrayRef> {
         let aggregate = self.aggregates.get(name).context("function not found")?;
         // convert each row to python objects and call the accumulate function
-        let new_state = async_with!(self.context => |ctx| {
+        run_js(&self.context, async |ctx| {
             let accumulate = aggregate.accumulate.clone().restore(&ctx)?;
             let mut state = self
                 .converter
@@ -757,13 +775,10 @@ impl Runtime {
                     .await
                     .context("failed to call accumulate")?;
             }
-            let output = self
-                .converter
-                .build_array(&aggregate.state_field, &ctx, vec![state])?;
-            Ok(output) as Result<_>
+            self.converter
+                .build_array(&aggregate.state_field, &ctx, vec![state])
         })
-        .await?;
-        Ok(new_state)
+        .await
     }
 
     /// Call accumulate or retract of an aggregate function.
@@ -795,50 +810,47 @@ impl Runtime {
     ) -> Result<ArrayRef> {
         let aggregate = self.aggregates.get(name).context("function not found")?;
         // convert each row to python objects and call the accumulate function
-        let new_state = async_with!(self.context => |ctx| {
-        let accumulate = aggregate.accumulate.clone().restore(&ctx)?;
-        let retract = aggregate
-            .retract
-            .clone()
-            .context("function does not support retraction")?
-            .restore(&ctx)?;
+        run_js(&self.context, async |ctx| {
+            let accumulate = aggregate.accumulate.clone().restore(&ctx)?;
+            let retract = aggregate
+                .retract
+                .clone()
+                .context("function does not support retraction")?
+                .restore(&ctx)?;
 
-        let mut state = self
-            .converter
-            .get_jsvalue(&ctx, &aggregate.state_field, state, 0)?;
+            let mut state = self
+                .converter
+                .get_jsvalue(&ctx, &aggregate.state_field, state, 0)?;
 
-        let mut row = Vec::with_capacity(1 + input.num_columns());
-        for i in 0..input.num_rows() {
-            if aggregate.options.call_mode == CallMode::ReturnNullOnNullInput
-                && input.columns().iter().any(|column| column.is_null(i))
-            {
-                continue;
+            let mut row = Vec::with_capacity(1 + input.num_columns());
+            for i in 0..input.num_rows() {
+                if aggregate.options.call_mode == CallMode::ReturnNullOnNullInput
+                    && input.columns().iter().any(|column| column.is_null(i))
+                {
+                    continue;
+                }
+                row.clear();
+                row.push(state.clone());
+                for (column, field) in input.columns().iter().zip(input.schema().fields()) {
+                    let pyobj = self.converter.get_jsvalue(&ctx, field, column, i)?;
+                    row.push(pyobj);
+                }
+                let func = if ops.is_valid(i) && ops.value(i) {
+                    &retract
+                } else {
+                    &accumulate
+                };
+                let mut args = Args::new(ctx.clone(), row.len());
+                args.push_args(row.drain(..))?;
+                state = self
+                    .call_user_fn(&ctx, func, args, aggregate.options.is_async)
+                    .await
+                    .context("failed to call accumulate or retract")?;
             }
-            row.clear();
-            row.push(state.clone());
-            for (column, field) in input.columns().iter().zip(input.schema().fields()) {
-                let pyobj = self.converter.get_jsvalue(&ctx, field, column, i)?;
-                row.push(pyobj);
-            }
-            let func = if ops.is_valid(i) && ops.value(i) {
-                &retract
-            } else {
-                &accumulate
-            };
-            let mut args = Args::new(ctx.clone(), row.len());
-            args.push_args(row.drain(..))?;
-            state = self
-                .call_user_fn(&ctx, func, args, aggregate.options.is_async)
-                .await
-                .context("failed to call accumulate or retract")?;
-        }
-        let output = self
-            .converter
-            .build_array(&aggregate.state_field, &ctx, vec![state])?;
-        Ok(output) as Result<_>
-            })
-        .await?;
-        Ok(new_state)
+            self.converter
+                .build_array(&aggregate.state_field, &ctx, vec![state])
+        })
+        .await
     }
 
     /// Merge states of an aggregate function.
@@ -855,7 +867,7 @@ impl Runtime {
     /// ```
     pub async fn merge(&self, name: &str, states: &dyn Array) -> Result<ArrayRef> {
         let aggregate = self.aggregates.get(name).context("function not found")?;
-        let output = async_with!(self.context => |ctx| {
+        run_js(&self.context, async |ctx| {
             let merge = aggregate
                 .merge
                 .clone()
@@ -865,7 +877,9 @@ impl Runtime {
                 .converter
                 .get_jsvalue(&ctx, &aggregate.state_field, states, 0)?;
             for i in 1..states.len() {
-                if aggregate.options.call_mode == CallMode::ReturnNullOnNullInput && states.is_null(i) {
+                if aggregate.options.call_mode == CallMode::ReturnNullOnNullInput
+                    && states.is_null(i)
+                {
                     continue;
                 }
                 let state2 = self
@@ -878,13 +892,10 @@ impl Runtime {
                     .await
                     .context("failed to call accumulate or retract")?;
             }
-            let output = self
-                .converter
-                .build_array(&aggregate.state_field, &ctx, vec![state])?;
-            Ok(output) as Result<_>
+            self.converter
+                .build_array(&aggregate.state_field, &ctx, vec![state])
         })
-        .await?;
-        Ok(output)
+        .await
     }
 
     /// Get the result of an aggregate function.
@@ -906,17 +917,19 @@ impl Runtime {
         if aggregate.finish.is_none() {
             return Ok(states.clone());
         };
-        let output = async_with!(self.context => |ctx| {
+        run_js(&self.context, async |ctx| {
             let finish = aggregate.finish.clone().unwrap().restore(&ctx)?;
             let mut results = Vec::with_capacity(states.len());
             for i in 0..states.len() {
-                if aggregate.options.call_mode == CallMode::ReturnNullOnNullInput && states.is_null(i) {
+                if aggregate.options.call_mode == CallMode::ReturnNullOnNullInput
+                    && states.is_null(i)
+                {
                     results.push(Value::new_null(ctx.clone()));
                     continue;
                 }
-                let state =
-                    self.converter
-                        .get_jsvalue(&ctx, &aggregate.state_field, states, i)?;
+                let state = self
+                    .converter
+                    .get_jsvalue(&ctx, &aggregate.state_field, states, i)?;
                 let mut args = Args::new(ctx.clone(), 1);
                 args.push_args([state])?;
                 let result = self
@@ -925,13 +938,10 @@ impl Runtime {
                     .context("failed to call finish")?;
                 results.push(result);
             }
-            let output = self
-                .converter
-                .build_array(&aggregate.output_field, &ctx, results)?;
-            Ok(output) as Result<_>
+            self.converter
+                .build_array(&aggregate.output_field, &ctx, results)
         })
-        .await?;
-        Ok(output)
+        .await
     }
 
     /// Call a user function.
@@ -1033,7 +1043,9 @@ impl RecordBatchIter<'_> {
         if self.row == self.input.num_rows() {
             return Ok(None);
         }
-        async_with!(self.rt.context => |ctx| {
+        // `move` makes the closure capture the whole `self`, which is `Send`, instead of
+        // capturing the non-`Send` `generator` field on its own.
+        run_js(&self.rt.context, async move |ctx| {
             let js_function = self.function.function.clone().restore(&ctx)?;
             let mut indexes = Int32Builder::with_capacity(self.chunk_size);
             let mut results = Vec::with_capacity(self.input.num_rows());
@@ -1042,8 +1054,9 @@ impl RecordBatchIter<'_> {
             let mut generator = match self.generator.take() {
                 Some(generator) => {
                     let generator_obj = generator.restore(&ctx)?;
-                    let next: rquickjs::Function =
-                        generator_obj.get("next").context("failed to get 'next' method")?;
+                    let next: rquickjs::Function = generator_obj
+                        .get("next")
+                        .context("failed to get 'next' method")?;
                     Some((generator_obj, next))
                 }
                 None => None,
@@ -1076,10 +1089,12 @@ impl RecordBatchIter<'_> {
                     // The result is a `AsyncGenerator`, which has a async `next` method.
                     let generator_obj: Object = self
                         .rt
-                        .call_user_fn(&ctx, &js_function, args, false).await
+                        .call_user_fn(&ctx, &js_function, args, false)
+                        .await
                         .context("failed to call function")?;
-                    let next: rquickjs::Function =
-                        generator_obj.get("next").context("failed to get 'next' method")?;
+                    let next: rquickjs::Function = generator_obj
+                        .get("next")
+                        .context("failed to get 'next' method")?;
                     let mut args = Args::new(ctx.clone(), 0);
                     args.this(generator_obj.clone())?;
                     generator.insert((generator_obj, next))
@@ -1088,7 +1103,8 @@ impl RecordBatchIter<'_> {
                 args.this(generator_obj.clone())?;
                 let object: Object = self
                     .rt
-                    .call_user_fn(&ctx, next, args, self.function.options.is_async).await
+                    .call_user_fn(&ctx, next, args, self.function.options.is_async)
+                    .await
                     .context("failed to call next")?;
                 let value: Value = object.get("value")?;
                 let done: bool = object.get("done")?;
@@ -1100,7 +1116,8 @@ impl RecordBatchIter<'_> {
                 indexes.append_value(self.row as i32);
                 results.push(value);
             }
-            self.generator = generator.map(|(generator_obj, _)| Persistent::save(&ctx, generator_obj));
+            self.generator =
+                generator.map(|(generator_obj, _)| Persistent::save(&ctx, generator_obj));
 
             if results.is_empty() {
                 return Ok(None);
@@ -1125,6 +1142,26 @@ impl Stream for RecordBatchIter<'_> {
         Box::pin(self.next().map(|v| v.transpose()))
             .as_mut()
             .poll_unpin(cx)
+    }
+}
+
+/// A queued job can fail independently of the UDF's own promise. Resolve
+/// its exception in the same runtime before returning the error to the caller.
+async fn run_js<T: Send + 'static>(
+    context: &AsyncContext,
+    f: impl for<'js> AsyncFnOnce(Ctx<'js>) -> Result<T> + Send,
+) -> Result<T> {
+    match context.async_with(f).await {
+        Ok(result) => result,
+        Err(error) => {
+            let message = context
+                .with(|ctx| error.into_value(&ctx).map(|value| format!("{value:?}")))
+                .await;
+            match message {
+                Ok(message) => Err(anyhow::Error::new(error).context(message)),
+                Err(_) => Err(error.into()),
+            }
+        }
     }
 }
 

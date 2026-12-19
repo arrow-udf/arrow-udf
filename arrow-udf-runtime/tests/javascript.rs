@@ -330,101 +330,333 @@ async fn test_large_string_as_string() {
 }
 
 #[tokio::test]
-async fn test_decimal128_bigint() {
+async fn test_decimal128() {
     let mut runtime = Runtime::new().await.unwrap();
+
     runtime
         .add_function(
-            "add_cent",
-            DataType::Decimal128(38, 2),
-            "export function add_cent(x) { return x + 1n; }",
+            "decimal128_add",
+            DataType::Decimal128(19, 2),
+            r#"
+            export function decimal128_add(a, b) {
+                return a.add(b).add(BigDecimal('0.000001'));
+            }
+            "#,
             FunctionOptions::default().return_null_on_null_input(),
         )
         .await
         .unwrap();
 
-    let wide = 10_i128.pow(37) + 1;
-    let values = Decimal128Array::from(vec![Some(-5), Some(wide), None])
-        .with_precision_and_scale(38, 2)
+    let schema = Schema::new(vec![
+        Field::new("a", DataType::Decimal128(19, 2), true),
+        Field::new("b", DataType::Decimal128(19, 2), true),
+    ]);
+    let arg0 = Decimal128Array::from(vec![Some(100), None])
+        .with_precision_and_scale(19, 2)
         .unwrap();
-    let input = RecordBatch::try_from_iter([("x", Arc::new(values) as ArrayRef)]).unwrap();
-    let result = runtime.call("add_cent", &input).await.unwrap();
-    let expected = Decimal128Array::from(vec![Some(-4), Some(wide + 1), None])
-        .with_precision_and_scale(38, 2)
+    let arg1 = Decimal128Array::from(vec![Some(201), None])
+        .with_precision_and_scale(19, 2)
         .unwrap();
-    assert_eq!(result.column(0).as_ref(), &expected);
-}
-
-#[tokio::test]
-async fn test_decimal256_bigint() {
-    let mut runtime = Runtime::new().await.unwrap();
-    runtime
-        .add_function(
-            "negate",
-            DataType::Decimal256(76, -2),
-            "export function negate(x) { return -x; }",
-            FunctionOptions::default().return_null_on_null_input(),
-        )
-        .await
-        .unwrap();
-
-    let wide = i256::from_string(&"9".repeat(76)).unwrap();
-    let values = Decimal256Array::from(vec![Some(wide), None])
-        .with_precision_and_scale(76, -2)
-        .unwrap();
-    let input = RecordBatch::try_from_iter([("x", Arc::new(values) as ArrayRef)]).unwrap();
-    let result = runtime.call("negate", &input).await.unwrap();
-    let expected = Decimal256Array::from(vec![Some(-wide), None])
-        .with_precision_and_scale(76, -2)
-        .unwrap();
-    assert_eq!(result.column(0).as_ref(), &expected);
-}
-
-#[tokio::test]
-async fn test_decimal_extension_preserves_text() {
-    let mut runtime = Runtime::new().await.unwrap();
-    runtime
-        .add_function(
-            "identity",
-            decimal_field("identity"),
-            "export function identity(x) { return x.slice(0); }",
-            FunctionOptions::default().return_null_on_null_input(),
-        )
-        .await
-        .unwrap();
-    let schema = Schema::new(vec![decimal_field("x")]);
-    let values = StringArray::from(vec![Some("-0.050"), Some("12345678901234567890.1"), None]);
-    let input = RecordBatch::try_new(Arc::new(schema), vec![Arc::new(values)]).unwrap();
-    let result = runtime.call("identity", &input).await.unwrap();
-    assert_eq!(result.schema().field(0), &decimal_field("identity"));
-    assert_eq!(result.column(0), input.column(0));
-}
-
-#[tokio::test]
-async fn test_invalid_decimal_output() {
     let input =
-        RecordBatch::try_from_iter([("x", Arc::new(Int32Array::from(vec![1])) as ArrayRef)])
-            .unwrap();
-    for (expr, message) in [
-        ("1.25", "expected a BigInt"),
-        (
-            "100000n",
-            "too large to store in a Decimal128 of precision 5",
+        RecordBatch::try_new(Arc::new(schema), vec![Arc::new(arg0), Arc::new(arg1)]).unwrap();
+
+    let output = runtime.call("decimal128_add", &input).await.unwrap();
+    check(
+        &[output],
+        expect![[r#"
+        +----------------+
+        | decimal128_add |
+        +----------------+
+        | 3.01           |
+        |                |
+        +----------------+"#]],
+    );
+}
+
+#[tokio::test]
+async fn test_decimal256() {
+    let mut runtime = Runtime::new().await.unwrap();
+
+    runtime
+        .add_function(
+            "decimal256_add",
+            DataType::Decimal256(19, 2),
+            r#"
+            export function decimal256_add(a, b) {
+                return a.add(b).add(BigDecimal('0.000001'));
+            }
+            "#,
+            FunctionOptions::default().return_null_on_null_input(),
+        )
+        .await
+        .unwrap();
+
+    let schema = Schema::new(vec![
+        Field::new("a", DataType::Decimal256(19, 2), true),
+        Field::new("b", DataType::Decimal256(19, 2), true),
+    ]);
+    let arg0 = Decimal256Array::from(vec![Some(i256::from(100)), None])
+        .with_precision_and_scale(19, 2)
+        .unwrap();
+    let arg1 = Decimal256Array::from(vec![Some(i256::from(201)), None])
+        .with_precision_and_scale(19, 2)
+        .unwrap();
+    let input =
+        RecordBatch::try_new(Arc::new(schema), vec![Arc::new(arg0), Arc::new(arg1)]).unwrap();
+
+    let output = runtime.call("decimal256_add", &input).await.unwrap();
+    check(
+        &[output],
+        expect![[r#"
+        +----------------+
+        | decimal256_add |
+        +----------------+
+        | 3.01           |
+        |                |
+        +----------------+"#]],
+    );
+}
+
+#[tokio::test]
+async fn test_decimal_add() {
+    let mut runtime = Runtime::new().await.unwrap();
+
+    runtime
+        .add_function(
+            "decimal_add",
+            decimal_field("add"),
+            r#"
+            export function decimal_add(a, b) {
+                return a.add(b);
+            }
+            "#,
+            FunctionOptions::default().return_null_on_null_input(),
+        )
+        .await
+        .unwrap();
+
+    let schema = Schema::new(vec![decimal_field("a"), decimal_field("b")]);
+    let arg0 = StringArray::from(vec!["0.0001"]);
+    let arg1 = StringArray::from(vec!["0.0002"]);
+    let input =
+        RecordBatch::try_new(Arc::new(schema), vec![Arc::new(arg0), Arc::new(arg1)]).unwrap();
+
+    let output = runtime.call("decimal_add", &input).await.unwrap();
+    assert_eq!(output.schema().field(0), &decimal_field("add"));
+    check(
+        &[output],
+        expect![[r#"
+            +--------+
+            | add    |
+            +--------+
+            | 0.0003 |
+            +--------+"#]],
+    );
+}
+
+#[tokio::test]
+async fn test_decimal_operator() {
+    let mut runtime = Runtime::new().await.unwrap();
+
+    runtime
+        .add_function(
+            "decimal_plus",
+            decimal_field("plus"),
+            r#"
+            export function decimal_plus(a, b) {
+                return a + b;
+            }
+            "#,
+            FunctionOptions::default().return_null_on_null_input(),
+        )
+        .await
+        .unwrap();
+
+    let schema = Schema::new(vec![decimal_field("a"), decimal_field("b")]);
+    let arg0 = StringArray::from(vec!["0.0001"]);
+    let arg1 = StringArray::from(vec!["0.0002"]);
+    let input =
+        RecordBatch::try_new(Arc::new(schema), vec![Arc::new(arg0), Arc::new(arg1)]).unwrap();
+
+    let error = runtime.call("decimal_plus", &input).await.unwrap_err();
+    assert!(
+        format!("{error:#}").contains(
+            "BigDecimal does not support arithmetic operators, \
+             use methods like add()/sub()/mul()/div()/cmp() instead"
         ),
-        ("2n ** 128n", "out of range for Decimal128"),
-    ] {
-        let mut runtime = Runtime::new().await.unwrap();
-        runtime
-            .add_function(
-                "invalid",
-                DataType::Decimal128(5, 2),
-                &format!("export function invalid(x) {{ return {expr}; }}"),
-                FunctionOptions::default(),
-            )
-            .await
-            .unwrap();
-        let error = runtime.call("invalid", &input).await.unwrap_err();
-        assert!(format!("{error:#}").contains(message), "{error:#}");
-    }
+        "{error:#}"
+    );
+}
+
+#[tokio::test]
+async fn test_decimal_negative_fraction() {
+    let mut runtime = Runtime::new().await.unwrap();
+
+    let js_code = r#"
+        export function identity(a) {
+            return a;
+        }
+    "#;
+    let options = || {
+        FunctionOptions::default()
+            .return_null_on_null_input()
+            .handler("identity")
+    };
+    runtime
+        .add_function(
+            "decimal128_identity",
+            DataType::Decimal128(19, 2),
+            js_code,
+            options(),
+        )
+        .await
+        .unwrap();
+    runtime
+        .add_function(
+            "decimal_identity",
+            decimal_field("decimal_identity"),
+            js_code,
+            options(),
+        )
+        .await
+        .unwrap();
+
+    let schema = Schema::new(vec![Field::new("a", DataType::Decimal128(19, 2), true)]);
+    let arg0 = Decimal128Array::from(vec![Some(-5)])
+        .with_precision_and_scale(19, 2)
+        .unwrap();
+    let input = RecordBatch::try_new(Arc::new(schema), vec![Arc::new(arg0)]).unwrap();
+
+    let output = runtime.call("decimal128_identity", &input).await.unwrap();
+    check(
+        &[output],
+        expect![[r#"
+            +---------------------+
+            | decimal128_identity |
+            +---------------------+
+            | -0.05               |
+            +---------------------+"#]],
+    );
+
+    let schema = Schema::new(vec![decimal_field("a")]);
+    let arg0 = StringArray::from(vec!["-0.05"]);
+    let input = RecordBatch::try_new(Arc::new(schema), vec![Arc::new(arg0)]).unwrap();
+
+    let output = runtime.call("decimal_identity", &input).await.unwrap();
+    check(
+        &[output],
+        expect![[r#"
+            +------------------+
+            | decimal_identity |
+            +------------------+
+            | -0.05            |
+            +------------------+"#]],
+    );
+}
+
+/// A decimal that does not fit the output scale is rounded half-up, not truncated.
+#[tokio::test]
+async fn test_decimal_round_to_scale() {
+    let mut runtime = Runtime::new().await.unwrap();
+
+    runtime
+        .add_function(
+            "decimal128_round",
+            DataType::Decimal128(19, 2),
+            r#"
+            export function decimal128_round(a) {
+                return a;
+            }
+            "#,
+            FunctionOptions::default().return_null_on_null_input(),
+        )
+        .await
+        .unwrap();
+
+    let schema = Schema::new(vec![decimal_field("a")]);
+    let arg0 = StringArray::from(vec!["2.345", "-2.345", "2.344"]);
+    let input = RecordBatch::try_new(Arc::new(schema), vec![Arc::new(arg0)]).unwrap();
+
+    let output = runtime.call("decimal128_round", &input).await.unwrap();
+    check(
+        &[output],
+        expect![[r#"
+            +------------------+
+            | decimal128_round |
+            +------------------+
+            | 2.35             |
+            | -2.35            |
+            | 2.34             |
+            +------------------+"#]],
+    );
+}
+
+/// A decimal that does not fit the output precision is rejected rather than stored truncated.
+#[tokio::test]
+async fn test_decimal_precision_overflow() {
+    let mut runtime = Runtime::new().await.unwrap();
+
+    runtime
+        .add_function(
+            "decimal128_identity",
+            DataType::Decimal128(5, 2),
+            r#"
+            export function decimal128_identity(a) {
+                return a;
+            }
+            "#,
+            FunctionOptions::default().return_null_on_null_input(),
+        )
+        .await
+        .unwrap();
+
+    let schema = Schema::new(vec![decimal_field("a")]);
+    let arg0 = StringArray::from(vec!["1234.56"]);
+    let input = RecordBatch::try_new(Arc::new(schema), vec![Arc::new(arg0)]).unwrap();
+
+    let error = runtime
+        .call("decimal128_identity", &input)
+        .await
+        .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("too large to store in a Decimal128 of precision 5"),
+        "{error:#}"
+    );
+}
+
+/// `toString` never switches to exponent notation.
+#[tokio::test]
+async fn test_decimal_to_string() {
+    let mut runtime = Runtime::new().await.unwrap();
+
+    runtime
+        .add_function(
+            "decimal_to_string",
+            DataType::Utf8,
+            r#"
+            export function decimal_to_string(a) {
+                return a.mul(BigDecimal('1e30')).toString();
+            }
+            "#,
+            FunctionOptions::default().return_null_on_null_input(),
+        )
+        .await
+        .unwrap();
+
+    let schema = Schema::new(vec![decimal_field("a")]);
+    let arg0 = StringArray::from(vec!["1.5"]);
+    let input = RecordBatch::try_new(Arc::new(schema), vec![Arc::new(arg0)]).unwrap();
+
+    let output = runtime.call("decimal_to_string", &input).await.unwrap();
+    check(
+        &[output],
+        expect![[r#"
+            +---------------------------------+
+            | decimal_to_string               |
+            +---------------------------------+
+            | 1500000000000000000000000000000 |
+            +---------------------------------+"#]],
+    );
 }
 
 #[tokio::test]

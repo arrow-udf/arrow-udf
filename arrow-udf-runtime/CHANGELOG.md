@@ -9,8 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking Changes
 
-- JavaScript UDFs now receive and return `Decimal128` and `Decimal256` as native `bigint` coefficients instead of QuickJS `BigDecimal`. At scale 2, `12.34` is `1234n`. UDFs must handle scale changes explicitly.
-- The variable-scale `arrowudf.decimal` extension now uses strings. The global `BigDecimal` constructor is gone, and `set_decimal_extension_name` is deprecated.
+- JavaScript UDF: decimal values are now [big.js](https://github.com/MikeMcl/big.js) objects instead of the QuickJS `BigDecimal`. Operators no longer work on them, use methods like `add`/`sub`/`mul`/`div`/`cmp` instead.
+- JavaScript UDF: `Decimal128`/`Decimal256` results are rounded half-up to the column scale instead of truncated, and rejected if they exceed the column precision.
 
 ### Changed
 

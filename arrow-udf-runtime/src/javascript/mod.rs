@@ -38,6 +38,11 @@ use crate::into_field::IntoField;
 mod fetch;
 mod jsarrow;
 
+/// The bundled [big.js](https://github.com/MikeMcl/big.js) library and the shim that exposes it
+/// as the global `BigDecimal`. See `bigdecimal/LICENCE.md` for its license.
+const BIG_JS: &str = include_str!("bigdecimal/big.js");
+const BIGDECIMAL_JS: &str = include_str!("bigdecimal/bigdecimal.js");
+
 /// A runtime to execute user defined functions in JavaScript.
 ///
 /// # Usages
@@ -202,6 +207,17 @@ impl Runtime {
         let context = AsyncContext::full(&runtime)
             .await
             .context("failed to create quickjs context")?;
+
+        // Define `BigDecimal` before any user code runs, as the engine has no decimal type.
+        context
+            .with(|ctx| {
+                ctx.eval::<(), _>(BIG_JS)
+                    .map_err(|e| check_exception(e, &ctx))?;
+                ctx.eval::<(), _>(BIGDECIMAL_JS)
+                    .map_err(|e| check_exception(e, &ctx))
+            })
+            .await
+            .context("failed to define BigDecimal")?;
 
         Ok(Self {
             functions: HashMap::new(),

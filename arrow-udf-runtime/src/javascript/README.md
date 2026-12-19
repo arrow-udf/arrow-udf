@@ -126,8 +126,8 @@ The following table shows the type mapping between Arrow and JavaScript:
 | LargeString           | string         |
 | Date32                | Date           |
 | Timestamp             | Date           |
-| Decimal128            | bigint |
-| Decimal256            | bigint |
+| Decimal128            | BigDecimal (object) |
+| Decimal256            | BigDecimal (object) |
 | Binary                | Uint8Array     |
 | LargeBinary           | Uint8Array     |
 | List(Int8)            | Int8Array      |
@@ -148,35 +148,22 @@ This crate also supports the following [Arrow extension types](https://arrow.apa
 | Extension Type | Physical Type               | `ARROW:extension:name` | JS Type       |
 | -------------- | --------------------------- | ---------------------- | ------------- |
 | JSON           | String, Binary, LargeBinary | `arrowudf.json`        | any (parsed by `JSON.parse(string)`) |
-| Decimal        | String                      | `arrowudf.decimal`     | string |
+| Decimal        | String                      | `arrowudf.decimal`     | BigDecimal (object) |
 
 ### Decimal
 
-Arrow `Decimal128` and `Decimal256` values are JavaScript `bigint` primitives.
-The integer is the **unscaled coefficient**: at scale 2, `12.34` arrives as
-`1234n` and `-0.05` as `-5n`. At scale -2, `123n` represents `12300`.
-The output field determines the result scale. Return a BigInt that fits the
-declared precision; the runtime does not rescale or round it.
+Decimal values are exposed as `BigDecimal` objects, backed by the bundled
+[big.js](https://github.com/MikeMcl/big.js) library. Construct one with `BigDecimal("1.5")` and
+do arithmetic with methods (`add`, `sub`, `mul`, `div`, `cmp`, `round`, `toFixed`, ... see the
+big.js API), not with operators: `a + b` or `a < b` throws a `TypeError`, and `==` compares
+object identity, so compare values with `eq` or `cmp`. `typeof` a decimal is
+`"object"`; `toString()` and template literals work as usual and never use exponent notation.
 
 ```js
-// Both inputs and the result have scale 2.
-export function add_amounts(a, b) {
-    return a + b;
-}
-
-// Convert scale 2 to scale 4 explicitly.
-export function to_scale_four(x) {
-    return x * 100n;
+export function decimal_add(a, b) {
+    return a.add(b).mul(BigDecimal("2"));
 }
 ```
-
-Use BigInt literals such as `1n`, not Number literals such as `1`. Align
-different input scales before adding or comparing. Multiplying two coefficients
-adds their scales, and BigInt division truncates toward zero.
-
-The `arrowudf.decimal` extension has no fixed scale. It uses its UTF-8 storage
-directly, so `"-0.050"` remains a string with its original fractional digits.
-Return a string for this type; `+` on strings concatenates them.
 
 ## Async Functions and Fetch API
 
